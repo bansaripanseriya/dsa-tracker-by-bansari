@@ -91,11 +91,30 @@ async function main() {
     console.log(`API listening on http://${HOST}:${PORT}`);
   });
 
-  try {
-    await connectDb();
-    console.log('Database connected');
-  } catch (e) {
-    console.error('Database connection failed:', e);
+  await connectDbWithRetry();
+}
+
+const DB_RETRY_BASE_MS = 5000;
+const DB_RETRY_MAX_MS = 60000;
+
+// Keep the API up while MongoDB is unavailable (e.g. a paused Atlas cluster) and keep
+// trying to connect, so the service recovers on its own once the database is back.
+// Once connected, the driver handles later disconnects and reconnects by itself.
+async function connectDbWithRetry() {
+  if (!process.env.MONGODB_URI) {
+    console.error('Database connection failed: MONGODB_URI is not set. Not retrying.');
+    return;
+  }
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await connectDb();
+      console.log(attempt === 1 ? 'Database connected' : `Database connected after ${attempt} attempts`);
+      return;
+    } catch (e) {
+      const delay = Math.min(DB_RETRY_BASE_MS * 2 ** (attempt - 1), DB_RETRY_MAX_MS);
+      console.error(`Database connection failed (attempt ${attempt}): ${e.message}. Retrying in ${delay / 1000}s.`);
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
   }
 }
 
