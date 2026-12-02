@@ -35,6 +35,14 @@ app.use(
 );
 app.use(express.json({ limit: '8mb' }));
 
+// Liveness: the process is up and serving HTTP. Deliberately does not touch MongoDB,
+// so Render's health check (deploys, restarts) isn't failed by a database outage the
+// server recovers from on its own. Point Render's Health Check Path here.
+app.get('/api/health/live', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json({ ok: true });
+});
+
 const DB_STATES = ['disconnected', 'connected', 'connecting', 'disconnecting'];
 const DB_PING_TIMEOUT_MS = 5000;
 
