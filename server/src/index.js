@@ -4,6 +4,7 @@ import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import express from 'express';
 import cors from 'cors';
+import mongoose from 'mongoose';
 import { connectDb } from './config/db.js';
 import authRoutes from './routes/auth.js';
 import progressRoutes from './routes/progress.js';
@@ -34,8 +35,33 @@ app.use(
 );
 app.use(express.json({ limit: '8mb' }));
 
-app.get('/api/health', (req, res) => {
-  res.json({ ok: true });
+const DB_STATES = ['disconnected', 'connected', 'connecting', 'disconnecting'];
+const DB_PING_TIMEOUT_MS = 5000;
+
+// Reports whether the API can actually reach MongoDB (not just that the process is up).
+// The ping also counts as database activity, so a scheduled check keeps Atlas from idling.
+app.get('/api/health', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const db = DB_STATES[mongoose.connection.readyState] || 'unknown';
+  if (db !== 'connected') {
+    return res.status(503).json({ ok: false, db });
+  }
+  const started = Date.now();
+  let timer;
+  try {
+    await Promise.race([
+      mongoose.connection.db.admin().ping(),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('ping timed out')), DB_PING_TIMEOUT_MS);
+      })
+    ]);
+    return res.json({ ok: true, db: 'connected', pingMs: Date.now() - started });
+  } catch (error) {
+    console.error('[health] MongoDB ping failed:', error.message);
+    return res.status(503).json({ ok: false, db: 'unreachable' });
+  } finally {
+    clearTimeout(timer);
+  }
 });
 
 app.use('/api/auth', authRoutes);
